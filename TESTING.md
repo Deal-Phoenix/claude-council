@@ -48,6 +48,8 @@ bats --verbose-run tests/cache.bats
 | `tokens.bats` | 8 tests | reasoning-model token-cap bumping, glob patterns, floor, multi-pattern |
 | `verbosity.bats` | 9 tests | brief/standard/detailed directives, fallback to standard |
 | `query-council.bats` | 18 tests | argument parsing, error cases, flags |
+| `query-council-integration.bats` | 9 tests | end-to-end orchestration via mock providers: JSON shape, per-provider results, error handling, `--providers`, role injection, `--debate` round 2, cache hits |
+| `retry.bats` | 17 tests | retryable-status classification, timeout fast-fail, exponential backoff schedule, network-error retry, `COUNCIL_MAX_RETRIES` |
 
 ### Adding Tests
 
@@ -55,6 +57,33 @@ bats --verbose-run tests/cache.bats
 2. Load test helper: `load test_helper`
 3. Use bats syntax: `@test "description" { ... }`
 4. Run: `bats tests/your_feature.bats`
+
+### Testing the orchestrator with mock providers
+
+`query-council.sh` discovers and runs providers out of `PROVIDERS_DIR`
+(overridable via the environment). `test_helper.bash` provides a fixture that
+points the orchestrator at a directory of fake provider scripts, so the full
+pipeline can be tested with no API keys, real CLIs, or network access:
+
+```bash
+setup_mock_providers                      # isolated PROVIDERS_DIR, clears real keys
+make_mock_provider alpha "Alpha answer"   # a provider that succeeds
+make_mock_provider beta  "boom" 1         # a provider that fails (exit 1)
+
+run bash -c "bash '$SCRIPT' --no-cache 'question' 2>/dev/null"
+assert_json_eq "$output" '.round1.alpha.status' "success"
+
+mock_provider_last_prompt alpha           # the exact prompt the provider received
+```
+
+Each mock records the prompt it was given, which lets tests assert that role
+and debate-round prompts are injected correctly. See
+`query-council-integration.bats` for worked examples.
+
+For unit-testing code that shells out to `curl`/`sleep` (e.g. `lib/retry.sh`),
+shadow those commands with bash functions in the test file — see `retry.bats`
+for the pattern (a sequenced `curl` mock plus a `sleep` that records its delays
+instead of blocking).
 
 ---
 

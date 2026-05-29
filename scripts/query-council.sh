@@ -5,7 +5,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROVIDERS_DIR="${SCRIPT_DIR}/providers"
+# Overridable so tests can point discovery + invocation at a directory of
+# mock provider scripts (see tests/test_helper.bash:setup_mock_providers).
+PROVIDERS_DIR="${PROVIDERS_DIR:-${SCRIPT_DIR}/providers}"
 
 # Source libraries
 source "${SCRIPT_DIR}/lib/cache.sh"

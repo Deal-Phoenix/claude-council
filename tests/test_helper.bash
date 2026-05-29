@@ -87,3 +87,67 @@ mock_provider_response() {
     jq -n --arg s "$status" --arg r "$response" --argjson c "$cached" \
         '{status: $s, response: $r, cached: $c}'
 }
+
+# ---------------------------------------------------------------------------
+# Mock provider fixture
+#
+# query-council.sh discovers and invokes providers out of PROVIDERS_DIR. These
+# helpers stand up an isolated PROVIDERS_DIR full of fake provider scripts so
+# the orchestrator can be tested end-to-end without API keys, real binaries, or
+# network access. Discovery gates unknown providers on <NAME>_API_KEY, so each
+# mock registers its own key automatically.
+#
+# Usage:
+#   setup_mock_providers
+#   make_mock_provider alpha "Alpha says hi"        # succeeds
+#   make_mock_provider beta  "boom" 1               # fails (exit 1, msg on stderr)
+#   run bash "$SCRIPTS_DIR/query-council.sh" --no-cache "question"
+# ---------------------------------------------------------------------------
+
+# Create an isolated providers dir and point query-council.sh at it.
+# Clears any inherited real API keys so only mock providers are discovered.
+setup_mock_providers() {
+    export MOCK_PROVIDERS_DIR="${TEST_TMP_DIR}/providers"
+    rm -rf "$MOCK_PROVIDERS_DIR"
+    mkdir -p "$MOCK_PROVIDERS_DIR"
+    export PROVIDERS_DIR="$MOCK_PROVIDERS_DIR"
+    # Don't let the developer's real environment leak real providers in.
+    unset GEMINI_API_KEY OPENAI_API_KEY GROK_API_KEY XAI_API_KEY PERPLEXITY_API_KEY
+}
+
+# Write a discoverable mock provider script.
+# Usage: make_mock_provider <name> [response] [exit_code]
+#   response   : text the provider emits (default "Response from <name>")
+#   exit_code  : non-zero makes the provider fail (writes response to stderr,
+#                exits with that code) to exercise the error branch.
+# Each invocation also records the exact prompt it received to
+# "<dir>/<name>.last_prompt", so tests can assert role/debate prompt injection.
+make_mock_provider() {
+    local name="$1"
+    local response="${2:-Response from ${name}}"
+    local exit_code="${3:-0}"
+    local script="${MOCK_PROVIDERS_DIR}/${name}.sh"
+
+    {
+        echo '#!/bin/bash'
+        echo "# Mock provider for tests. Prompt is \$1."
+        echo "printf '%s' \"\$1\" > \"${MOCK_PROVIDERS_DIR}/${name}.last_prompt\""
+        if [[ "$exit_code" -ne 0 ]]; then
+            printf 'printf %%s %q >&2\n' "$response"
+            echo "exit ${exit_code}"
+        else
+            printf 'printf %%s %q\n' "$response"
+        fi
+    } > "$script"
+    chmod +x "$script"
+
+    # Make discoverable via the <NAME>_API_KEY gate in discover_providers.
+    local key_var
+    key_var="$(echo "$name" | tr '[:lower:]' '[:upper:]')_API_KEY"
+    export "$key_var=test-key"
+}
+
+# Return the prompt a given mock provider last received.
+mock_provider_last_prompt() {
+    cat "${MOCK_PROVIDERS_DIR}/${1}.last_prompt"
+}
